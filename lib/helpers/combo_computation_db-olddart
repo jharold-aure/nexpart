@@ -1,0 +1,78 @@
+import 'package:sqflite/sqflite.dart';
+import 'dart:math';
+import 'package:my_app/helpers/database.dart';
+class Combo {
+  static Future<void> quantity_update() async {
+       final db = await AndroidDatabase.getDatabase();
+    try {
+     
+     final getsettings = (await db.query('settings')).firstOrNull ?? {};
+      if(getsettings['is_inv'].toString() == '1'){
+
+
+      final comboMenus = await db.query(
+        'menus',
+        where: 'is_combo = ? AND is_deleted = ?',
+        whereArgs: [1, 0],
+      );
+
+   
+      for (var comboMenu in comboMenus) { 
+        final ingredients = await db.query(
+          'ingredients',
+          where: 'menu_id = ? AND is_deleted != ?',
+          whereArgs: [comboMenu['id'], 1],
+        );
+        // print('combo: ${comboMenu['id']}');
+        // print('ingre: $ingredients');
+
+        int minQuantity = ingredients.isEmpty ? 0 : 9999999; // start high
+
+        for (var ingredient in ingredients) {
+          final ingredientMenu = await db.query(
+            'menus',
+            where: 'id = ?',
+            whereArgs: [ingredient['inventory_id']],
+          );
+
+          if (ingredientMenu.isEmpty) continue;
+          final inventory = ((ingredientMenu.first['quantity'] ?? 0) as num).toInt();
+          final required = ((ingredient['quantity'] ?? 1) as num).toInt();
+
+           final available = max(0, inventory ~/ required);
+            minQuantity = min(minQuantity, available);
+        }
+
+
+        final menuid_toStrting = comboMenu['id'].toString() ?? '0';
+        final check_cart = (await db.query('orders', where: 'menu_id = ?', whereArgs:[menuid_toStrting])).firstOrNull ?? {};
+        final get_quantity_in_cart = (double.tryParse(check_cart['quantity'].toString()) ?? 0).toInt();
+        final actual_current_quantity = minQuantity - get_quantity_in_cart;
+
+        if (actual_current_quantity  < 0){
+        await db.delete('orders', where: 'menu_id = ?', whereArgs:[menuid_toStrting]);
+        await Combo.quantity_update();
+        return;
+        }
+      
+        await db.update(
+          'menus',
+          {'quantity': minQuantity, 'current_quantity': actual_current_quantity},
+          where: 'id = ?',
+          whereArgs: [comboMenu['id']],
+        );
+        // print('$minQuantity');
+        // print('cart quantity: $get_quantity_in_cart');
+        // print('${comboMenu['id'].toString()}');
+      }
+        print('Combo quantities updated!');
+      }
+      print('Inventory OFf');
+
+    
+    
+    } catch (e) {
+      print('Error updating combo quantities: $e');
+    }
+  }
+}
